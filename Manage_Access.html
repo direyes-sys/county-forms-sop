@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Manage access: County Forms SOP</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#fafcfe;color:#17233a;font:16px/1.5 "Segoe UI",system-ui,sans-serif}main{width:min(760px,100% - 32px);margin:32px auto}h1{font-size:28px;margin:0 0 6px}h2{font-size:18px;margin:0 0 8px}p{margin:0 0 10px;color:#3f4d63}section{background:#fff;border:1px solid #dbe1ea;border-radius:14px;padding:18px;margin-top:14px}input,button{font:inherit;min-height:42px}input[type=text]{border:1px solid #b9c4d3;border-radius:10px;padding:0 12px}button{border:1px solid #b9c4d3;border-radius:10px;background:#fff;padding:0 14px;cursor:pointer}.go{background:#1d5fae;border-color:#1d5fae;color:#fff}form,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;border-top:1px solid #dbe1ea;padding:6px 8px}code{font-family:Consolas,monospace}:focus-visible{outline:3px solid #4a8fd6;outline-offset:2px}#msg{font-weight:600;color:#17233a}</style></head>
+<body><main><h1>Manage access</h1><p>Runs on this computer only. Keep this page and the user list off GitHub.</p>
+<section><h2>1. Open your files</h2><p><label>Guide (County_Forms_SOP.html)<br><input type="file" id="guide" accept=".html"></label></p><p><label>User list (sop_users.csv), if you have one<br><input type="file" id="list" accept=".csv"></label></p></section>
+<section><h2>2. People</h2><form id="add"><input type="text" id="id" placeholder="Employee ID" aria-label="Employee ID" required><input type="text" id="note" placeholder="Name (optional)" aria-label="Name"><button>Add</button></form>
+<table><thead><tr><th>Employee ID</th><th>Name</th><th></th></tr></thead><tbody id="rows"></tbody></table></section>
+<section><h2>3. Save and publish</h2><p>Save both files. Upload only <b>index.html</b> to GitHub. People sign in with their employee ID. An ID can be guessed, so keep the guide fit for anyone to read.</p><div class="row"><button class="go" id="make">Save index.html</button><button id="savelist">Save user list</button></div><p id="msg" role="status" style="margin-top:10px"></p></section></main>
+<script>
+(()=>{
+const $=s=>document.querySelector(s),enc=new TextEncoder(),ITER=600000;let users=[],guide="";
+const b64=u=>{let s="";for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(s)};
+const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
+const norm=x=>x.replace(/[^a-z0-9]/gi,"").toUpperCase();
+const say=t=>$("#msg").textContent=t;
+function draw(){$("#rows").replaceChildren(...users.map((u,i)=>{const tr=document.createElement("tr");for(const v of [u.id,u.note]){const td=document.createElement("td");td.textContent=v;tr.append(td)}const d=document.createElement("td"),b=document.createElement("button");b.textContent="Remove";b.onclick=()=>{users.splice(i,1);draw()};d.append(b);tr.append(d);return tr}))}
+$("#add").onsubmit=e=>{e.preventDefault();const id=norm($("#id").value);if(!id)return;if(users.some(u=>u.id===id))return say("That ID is already on the list.");users.push({id,note:$("#note").value.replace(/[",\r\n]/g," ").trim()});$("#id").value=$("#note").value="";$("#id").focus();say("");draw()};
+$("#guide").onchange=async e=>{guide=e.target.files[0]?await e.target.files[0].text():"";say(guide?"Guide opened.":"")};
+$("#list").onchange=async e=>{const f=e.target.files[0];if(!f)return;users=(await f.text()).replace(/^\ufeff/,"").split(/\r?\n/).slice(1).filter(Boolean).map(l=>{const [id,note]=l.split(",");return{id:norm(id||""),note:note||""}}).filter(u=>u.id);draw();say(users.length+" people loaded.")};
+const save=(name,text,type)=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+$("#savelist").onclick=()=>save("sop_users.csv","Employee ID,Name\r\n"+users.map(u=>[u.id,u.note].join(",")).join("\r\n")+"\r\n","text/csv");
+$("#make").onclick=async()=>{if(!guide)return say("Open the guide first.");if(!users.length)return say("Add at least one person.");say("Locking the guide…");
+ const zip=new Uint8Array(await new Response(new Blob([guide]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+ const raw=rnd(32),iv=rnd(12),salt=rnd(16),key=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt"]);
+ const body=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,zip)),who={};
+ for(const u of users){const m=await crypto.subtle.importKey("raw",enc.encode(u.id),"PBKDF2",false,["deriveBits"]);
+  const bits=new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-512",salt,iterations:ITER},m,512)),k=await crypto.subtle.importKey("raw",bits.slice(32),"AES-GCM",false,["encrypt"]),v=rnd(12);
+  who[b64(bits.slice(0,16))]=b64(v)+"."+b64(new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:v},k,raw)))}
+ const data=JSON.stringify({n:ITER,s:b64(salt),i:b64(iv),u:Object.fromEntries(Object.entries(who).sort()),d:b64(body)});
+ save("index.html",$("#lock").textContent.trim().replace("__DATA__",()=>data).replace(/<\\\/script>/g,"<"+"/script>"),"text/html");say("Saved index.html for "+users.length+" people. Save the user list too.")};
+})();
+</script>
+<script type="text/plain" id="lock">
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>County Forms SOP: Sign in</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#eef5fd;color:#17233a;font:16px/1.5 "Segoe UI",system-ui,sans-serif}form{width:min(400px,100vw - 32px);background:#fff;border:1px solid #dbe1ea;border-radius:16px;padding:28px;box-shadow:0 14px 44px -12px #1b3a6b40}h1{font-size:24px;margin:0 0 4px}p{margin:0 0 16px;color:#3f4d63}label{display:block;font-weight:600;font-size:14px;margin-top:12px}input{width:100%;min-height:46px;border:1px solid #b9c4d3;border-radius:10px;padding:0 12px;font:inherit;margin-top:4px}button{width:100%;min-height:46px;margin-top:18px;border:0;border-radius:10px;background:#1d5fae;color:#fff;font:inherit;font-weight:600;cursor:pointer}:focus-visible{outline:3px solid #4a8fd6;outline-offset:2px}#e{color:#b3261e;margin:12px 0 0;min-height:24px}</style></head>
+<body><form id="f"><h1>County Forms SOP</h1><p>OSDS · Riverside County DPSS</p><label for="i">Employee ID</label><input id="i" autocomplete="username" autocapitalize="characters" required><button>Open the guide</button><p id="e" role="alert"></p></form>
+<script type="application/json" id="x">__DATA__<\/script>
+<script>(()=>{const D=JSON.parse(document.getElementById("x").textContent),un=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0)),E=document.getElementById("e"),K="cf-open";
+async function open(raw){const k=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["decrypt"]),z=await crypto.subtle.decrypt({name:"AES-GCM",iv:un(D.i)},k,un(D.d)),h=await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream("gzip"))).text();document.open();document.write(h);document.close()}
+let s=null;try{s=sessionStorage.getItem(K)}catch(e){}if(s)open(un(s)).catch(()=>{try{sessionStorage.removeItem(K)}catch(e){}});
+document.getElementById("f").onsubmit=async ev=>{ev.preventDefault();E.textContent="Checking…";try{const id=document.getElementById("i").value.replace(/[^a-z0-9]/gi,"").toUpperCase(),m=await crypto.subtle.importKey("raw",new TextEncoder().encode(id),"PBKDF2",false,["deriveBits"]),b=new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-512",salt:un(D.s),iterations:D.n},m,512)),w=D.u[btoa(String.fromCharCode(...b.slice(0,16)))];if(!w)throw 0;const [v,c]=w.split("."),k=await crypto.subtle.importKey("raw",b.slice(32),"AES-GCM",false,["decrypt"]),raw=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:un(v)},k,un(c)));try{sessionStorage.setItem(K,btoa(String.fromCharCode(...raw)))}catch(e){}await open(raw)}catch(e){E.textContent="That ID isn't on the list. Try again or ask the OSDS forms team."}}})()<\/script></body></html>
+</script></body></html>
